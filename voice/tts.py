@@ -3,12 +3,20 @@ import re
 import uuid
 import tempfile
 
+import aiohttp
 import edge_tts
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Suara Microsoft Edge (gratis). Daftar lengkap: python -m edge_tts --list-voices
 VOICE_ID = os.getenv("TTS_VOICE_ID", "id-ID-GadisNeural")
 VOICE_JA = os.getenv("TTS_VOICE_JA", "ja-JP-NanamiNeural")
 RATE = os.getenv("TTS_RATE", "+0%")
+
+# VOICEVOX (khusus bahasa Jepang, aplikasinya harus terbuka)
+VOICEVOX_URL = os.getenv("VOICEVOX_URL", "http://127.0.0.1:50021")
+SPEAKER = int(os.getenv("VOICEVOX_SPEAKER", "2"))
 
 MAX_CHARS = 500
 
@@ -40,19 +48,54 @@ def pick_voice(text):
     return VOICE_ID
 
 
+def temp_path(ext):
+    return os.path.join(tempfile.gettempdir(), f"mio_{uuid.uuid4().hex}.{ext}")
+
+
+async def voicevox(text):
+    """Bikin file wav lewat VOICEVOX."""
+    timeout = aiohttp.ClientTimeout(total=60)
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        params = {"text": text, "speaker": SPEAKER}
+
+        async with session.post(f"{VOICEVOX_URL}/audio_query", params=params) as res:
+            res.raise_for_status()
+            query = await res.json()
+
+        async with session.post(
+            f"{VOICEVOX_URL}/synthesis",
+            params={"speaker": SPEAKER},
+            json=query
+        ) as res:
+            res.raise_for_status()
+            audio = await res.read()
+
+    path = temp_path("wav")
+
+    with open(path, "wb") as file:
+        file.write(audio)
+
+    return path
+
+
 async def synthesize(text):
-    """Ubah teks jadi file mp3 sementara. Return path, atau None kalau tidak ada yang diucapkan."""
+    """Ubah teks jadi file audio sementara. Return path, atau None kalau tidak ada yang diucapkan."""
     text = clean_for_speech(text)
 
     if len(text) < 2:
         return None
 
-    path = os.path.join(tempfile.gettempdir(), f"mio_{uuid.uuid4().hex}.mp3")
+    voice = pick_voice(text)
 
-    await edge_tts.Communicate(
-        text,
-        pick_voice(text),
-        rate=RATE
-    ).save(path)
+    if voice == VOICE_JA:
+        try:
+            return await voicevox(text)
+        except Exception as error:
+            print("VOICEVOX error, pakai edge-tts:", repr(error))
+
+    path = temp_path("mp3")
+
+    await edge_tts.Communicate(text, voice, rate=RATE).save(path)
 
     return path

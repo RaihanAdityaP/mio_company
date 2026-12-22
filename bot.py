@@ -24,7 +24,7 @@ from brain.state import (
     SUMMARY_TRIGGER
 )
 
-from voice.tts import synthesize
+from voice.tts import synthesize, warmup
 from voice.stt import transcribe
 from voice.mic import MicListener
 
@@ -78,8 +78,8 @@ async def is_owner(user):
     return user.id == _owner_id
 
 
-async def speak(guild, text):
-    """Ucapkan teks di voice channel (kalau Mio sedang join)."""
+async def speak(guild, text, user_id=None):
+    """Ucapkan teks di voice channel (kalau Mio sedang join). Gaya suara mengikuti emosi."""
     if guild is None:
         return
 
@@ -91,7 +91,9 @@ async def speak(guild, text):
     path = None
 
     try:
-        path = await synthesize(text)
+        emotion = get_emotion(user_id) if user_id else None
+
+        path = await synthesize(text, emotion)
 
         if not path:
             return
@@ -204,7 +206,7 @@ async def on_utterance(pcm):
                 after_turn(user_id, text, reply, emotion)
             )
 
-            await speak(guild, reply)
+            await speak(guild, reply, user_id)
 
         except Exception as error:
             print("Mic error:", repr(error))
@@ -374,6 +376,8 @@ async def on_ready():
     print(f"Online sebagai {client.user}")
     print("Mio siap diajak ngobrol!")
 
+    asyncio.create_task(warmup())
+
 
 @client.event
 async def on_message(msg):
@@ -414,7 +418,7 @@ async def on_message(msg):
         voice = getattr(msg.author, "voice", None)
 
         if vc and vc.is_connected() and voice and voice.channel == vc.channel:
-            asyncio.create_task(speak(guild, reply))
+            asyncio.create_task(speak(guild, reply, user_id))
 
     except Exception as error:
         print("Mio Error:", repr(error))
